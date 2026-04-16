@@ -9,7 +9,7 @@ ZeroGPU dynamically allocates GPUs on HuggingFace Spaces. Uses NVIDIA H200 (70GB
 Set hardware to `zero-a10g` (the API identifier — the actual GPU is an NVIDIA H200). Decorate GPU functions with `@spaces.GPU`:
 
 ```python
-import spaces
+import spaces  # MUST be FIRST — before torch, torchaudio, or any CUDA-dependent package
 
 # Load model at module level (runs once at startup, before GPU allocation)
 pipe = SomePipeline.from_pretrained("model-id", torch_dtype=torch.bfloat16, low_cpu_mem_usage=True)
@@ -24,12 +24,13 @@ def inference(image, prompt, progress=gr.Progress(track_tqdm=True)):
 
 ## Key Rules
 
-1. **Model loading at startup**: Load models at module level, NOT inside `@spaces.GPU` functions. ZeroGPU packs tensors once at startup.
-2. **Duration limit**: Default 60s, max ~120s. Set `duration=85` for heavy models.
-3. **No GPU outside decorated functions**: All CUDA operations must be inside `@spaces.GPU` functions.
-4. **Progress tracking**: Use `progress=gr.Progress(track_tqdm=True)` parameter to show progress bars during inference.
-5. **`low_cpu_mem_usage=True`**: Always pass this to `from_pretrained()` for large models — avoids doubling peak RAM during weight loading.
-6. **`trust_remote_code=True`**: Required for models with custom architectures (MXFP4 quantization, custom attention, etc.). Without it, transformers' built-in weight conversion may call raw CUDA at module level, which ZeroGPU blocks. The model's own code handles device placement correctly.
+1. **`import spaces` MUST be first**: Import `spaces` before `torch`, `torchaudio`, or any package that loads CUDA at import time. `spaces` monkey-patches CUDA hooks — if anything loads CUDA before it, you'll get `OSError: libcudart.so.X: cannot open shared object file: No such file or directory` at startup, even on ZeroGPU.
+2. **Model loading at startup**: Load models at module level, NOT inside `@spaces.GPU` functions. ZeroGPU packs tensors once at startup.
+3. **Duration limit**: Default 60s, max ~120s. Set `duration=85` for heavy models.
+4. **No GPU outside decorated functions**: All CUDA operations must be inside `@spaces.GPU` functions.
+5. **Progress tracking**: Use `progress=gr.Progress(track_tqdm=True)` parameter to show progress bars during inference.
+6. **`low_cpu_mem_usage=True`**: Always pass this to `from_pretrained()` for large models — avoids doubling peak RAM during weight loading.
+7. **`trust_remote_code=True`**: Required for models with custom architectures (MXFP4 quantization, custom attention, etc.). Without it, transformers' built-in weight conversion may call raw CUDA at module level, which ZeroGPU blocks. The model's own code handles device placement correctly.
 
 ## requirements.txt for GPU Spaces
 
@@ -53,6 +54,8 @@ spaces
 ### torch pinning warning
 
 **Do NOT pin a specific torch version** (e.g. `torch==2.9.1`). The HF build system pre-installs torch in a cached Docker layer (currently 2.6.0). Pinning a different version may silently fail — pip sees the cached version satisfies the `torch<=X` constraint the build system adds, and skips the upgrade. Leave torch unpinned or omit it entirely.
+
+**Same applies to `torchaudio` and `torchvision`** — they must match the installed torch version. Pinning a mismatched version (e.g. `torchaudio==2.11.0` when torch is `2.9.1`) causes `OSError: libcudart.so.X: cannot open shared object file` at import time. Omit torchaudio/torchvision from requirements.txt and let them be pulled in by the model's own deps, or pin them only if you know the exact torch version in use.
 
 ### accelerate is required
 
@@ -116,6 +119,8 @@ result = client.predict(
 **Warning**: Gallery inputs via gradio_client are unreliable. Prefer `gr.Image` inputs or use InferenceClient instead.
 
 ## gradio.Server (Custom Frontend, Gradio 6.10+)
+
+> **ZeroGPU quota fix (Gradio 6.12+)**: Prior to 6.12, `gr.Server` spaces didn't perform the `x-ip-token` handshake, so ZeroGPU quota wasn't attributed to the requesting user — anonymous quota was consumed instead, causing fast exhaustion. Since 6.12, `@gradio/client` handles the handshake automatically on `Client.connect()`. Always use `sdk_version: 6.12.0` or later for `gr.Server` ZeroGPU spaces.
 
 `gr.Server` provides Gradio's backend engine (queue, ZeroGPU, MCP) with no built-in UI — you write your own HTML/JS frontend. It inherits from FastAPI, so all FastAPI methods work directly (`.get()`, `.post()`, `.websocket()`, `StaticFiles`, middleware, etc.).
 

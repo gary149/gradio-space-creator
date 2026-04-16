@@ -4,14 +4,29 @@
 
 Use the `hf` CLI over raw `curl` or Python API calls for common operations. Authentication is handled automatically. Key commands:
 
-- `hf repo create <name> --type space --space-sdk gradio` — create a space
+- `hf repos create <user/space-name> --type space --space-sdk gradio` — create a space
 - `hf spaces hot-reload <user/space> -f app.py` — hot-reload changes
 - `hf whoami` — check auth status
 
 ## Creating a Space
 
 ```bash
-hf repo create <space-name> --type space --space-sdk gradio
+# Full repo ID required (includes username). Use --flavor for hardware at creation time.
+hf repos create <user/space-name> --type space --space-sdk gradio [--flavor zero-a10g] [--exist-ok]
+```
+
+**Note**: `hf repo create` (singular) and `huggingface-cli repo create` are deprecated — use `hf repos create` (plural) with the full `user/space-name` ID.
+
+### First-push README conflict
+
+HF auto-generates an initial `README.md` when you create a Space. Your local repo won't have it, so the first push will fail with "fetch first". Fix:
+
+```bash
+git pull origin main --rebase --allow-unrelated-histories
+# README.md will have a merge conflict — rewrite it with your version
+git add README.md
+GIT_EDITOR=true git rebase --continue   # --no-edit flag doesn't exist on rebase --continue
+git push origin main
 ```
 
 ## README.md Frontmatter (required)
@@ -23,16 +38,16 @@ emoji: 🎮
 colorFrom: green
 colorTo: gray
 sdk: gradio
-sdk_version: 6.10.0
+sdk_version: 6.12.0
 app_file: app.py
 pinned: false
 short_description: Short description here
 ---
 ```
 
-**Valid `colorFrom`/`colorTo` values**: red, yellow, green, blue, indigo, purple, pink, gray
+**Valid `colorFrom`/`colorTo` values**: red, yellow, green, blue, indigo, purple, pink, gray.
 
-**Gradio 6.x SSR warning**: Gradio 6's Server-Side Rendering can hang if module-level startup is slow (e.g. loading a large model). The app binds the port but SSR never finishes compiling, so the health check times out. Workarounds: pass `ssr_mode=False` to `launch()`, or pin `sdk_version` to Gradio 5.x (e.g. `5.49.1`) which has no SSR. Many production Spaces with large models still use Gradio 5 for this reason.
+**Gradio 6.x SSR warning**: Gradio 6's Server-Side Rendering can hang if module-level startup is slow (e.g. loading a large model). The app binds the port but SSR never finishes compiling, so the health check times out. Workaround: pass `ssr_mode=False` to `launch()` (or set `GRADIO_SSR_MODE=false` as a Space env var, since `launch()` params are ignored on HF). Use `sdk_version: 6.12.0` (latest) — do NOT pin to Gradio 5.x.
 
 ## Hardware
 
